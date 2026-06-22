@@ -123,45 +123,47 @@ kubectl get nodes
 ## 📁 Project Structure
 
 ```
-K8S/
-├── README.md                          # ← You are here
+k8s/
+├── README.md                              # ← You are here
 ├── docs/
-│   ├── LAB-GUIDE.md                   # Step-by-step lab walkthrough
-│   ├── TROUBLESHOOTING.md             # Common errors and fixes
-│   └── SECURITY-NOTES.md              # Security checklist & prod guidance
-├── app/
-│   ├── src/                           # Application source code
-│   ├── Dockerfile                     # Container image definition
-│   └── Jenkinsfile                    # CI pipeline definition
-├── gitops/
-│   ├── base/
-│   │   ├── deployment.yaml            # Kubernetes Deployment
-│   │   ├── service.yaml               # Kubernetes Service
-│   │   └── kustomization.yaml         # Kustomize base
-│   └── overlays/
-│       └── dev/
-│           ├── kustomization.yaml     # Dev overlay
-│           └── patch-replicas.yaml    # Dev-specific patches
-├── helm/
-│   └── apisix-values.yaml            # APISIX Helm overrides
-├── infisical/
-│   ├── operator-install.yaml          # Infisical Operator manifests
-│   └── infisical-secret.yaml          # InfisicalSecret CRD instance
-├── keycloak/
-│   ├── deployment.yaml                # Keycloak Deployment
-│   ├── service.yaml                   # Keycloak Service
-│   └── realm-export.json             # Realm configuration export
-├── argocd/
-│   ├── application.yaml               # Argo CD Application manifest
-│   └── repository-secret.yaml         # Repo credentials
-├── jenkins/
-│   └── docker-compose.yaml           # Jenkins container setup
-├── harbor/
-│   └── harbor.yml                     # Harbor configuration
-└── scripts/
-    ├── setup-cluster.sh               # Cluster creation script
-    ├── teardown.sh                    # Full cleanup script
-    └── verify-all.sh                  # Smoke-test all components
+│   ├── LAB-GUIDE.md                       # Step-by-step lab walkthrough
+│   ├── TROUBLESHOOTING.md                 # Common errors and fixes
+│   └── SECURITY-NOTES.md                  # Security checklist & prod guidance
+├── scripts/
+│   ├── 00-prerequisites.sh                # Check / install required tools
+│   ├── 01-setup-k3d.sh                    # Create k3d cluster
+│   ├── 02-setup-harbor.sh                 # Deploy Harbor registry
+│   ├── 03-setup-jenkins.sh                # Deploy Jenkins
+│   ├── 04-setup-argocd.sh                 # Deploy Argo CD
+│   ├── 05-setup-apisix.sh                 # Deploy APISIX Gateway
+│   ├── 06-setup-infisical.sh              # Deploy Infisical Operator
+│   ├── 07-setup-keycloak.sh               # Deploy Keycloak
+│   ├── setup-all.sh                       # Run all setup scripts in order
+│   ├── start-lab.sh                       # Start all lab services
+│   ├── stop-lab.sh                        # Stop all lab services
+│   └── check-all.sh                       # Smoke-test all components
+├── secure-lab-app/                        # Application source code (this repo)
+│   ├── src/
+│   │   └── index.js                       # Express.js JSON API (port 3000)
+│   ├── tests/
+│   │   └── app.test.js                    # Node.js built-in test runner
+│   ├── Dockerfile                         # node:20-alpine, non-root UID 1001
+│   ├── Jenkinsfile                        # CI pipeline: test → build → push → GitOps
+│   ├── package.json
+│   └── README.md                          # App-specific docs (build, run, env vars)
+└── secure-lab-gitops/                     # GitOps manifests (watched by Argo CD)
+    ├── README.md
+    ├── apps/
+    │   └── demo-app/
+    │       ├── namespace.yaml             # Namespace: secure-lab
+    │       ├── deployment.yaml            # Deployment (2 replicas, RollingUpdate)
+    │       ├── service.yaml               # ClusterIP Service → port 3000
+    │       ├── apisix-route.yaml          # APISIX route: secure-lab.local → app
+    │       ├── secret-temp.yaml           # Temporary lab secret (APP_SECRET)
+    │       ├── infisical-secret.yaml      # Future: Infisical Operator secret sync
+    │       └── kustomization.yaml         # Kustomize resource list
+    └── argocd/
+        └── demo-app-application.yaml      # Argo CD Application manifest
 ```
 
 ---

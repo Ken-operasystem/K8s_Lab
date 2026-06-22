@@ -1,0 +1,37 @@
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata:
+  name: secure-lab-route
+  namespace: secure-lab
+  labels:
+    app.kubernetes.io/part-of: secure-lab
+spec:
+  ingressClassName: apisix
+  http:
+    - name: secure-lab-rule
+      match:
+        hosts:
+          - secure-lab.local
+        paths:
+          - /*
+      backends:
+        - serviceName: secure-lab-app
+          servicePort: 80
+      # ---------------------------------------------------------------
+      # Keycloak OpenID Connect Integration (uncomment when ready)
+      # ---------------------------------------------------------------
+      # To enable OIDC authentication via Keycloak, uncomment the
+      # plugins section below and replace placeholder values.
+      #
+      # plugins:
+      #   - name: openid-connect
+      #     enable: true
+      #     config:
+      #       discovery: http://keycloak.keycloak.svc.cluster.local:8080/realms/secure-lab/.well-known/openid-configuration
+      #       client_id: secure-lab-app
+      #       client_secret: YOUR_KEYCLOAK_CLIENT_SECRET
+      #       redirect_uri: http://secure-lab.local:9080/callback
+      #       scope: openid profile email
+      #       bearer_only: false
+      #       session:
+      #         secret: a-random-secret-string

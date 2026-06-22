@@ -1,0 +1,142 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Jenkinsfile — secure-lab-app CI/CD pipeline
+//
+// Pipeline stages:
+//   1. Checkout         — SSH clone from GitLab via 'gitlab-ssh' credential
+//   2. Install & Test   — npm install + npm test (Node 20 built-in runner)
+//   3. Prepare Tag      — build-<BUILD_NUMBER>-<short-commit>
+//   4. Build Image      — docker build with APP_VERSION build-arg
+//   5. Push to Harbor   — docker login (robot account) + push
+//   6. Update GitOps    — clone gitops repo, sed-update image tag, git push
+//
+// Required Jenkins credentials:
+//   harbor-host         — Secret text: Harbor push hostname (e.g. harbor.local:8080)
+//   harbor-robot        — Username/Password: Harbor robot account
+//   gitops-repo-url     — Secret text: SSH URL of secure-lab-gitops repo
+//   gitlab-ssh          — SSH private key: deploy key for GitLab repos
+// ─────────────────────────────────────────────────────────────────────────────
+pipeline {
+    agent any
+
+    environment {
+        HARBOR_PUSH_HOST    = credentials('harbor-host')
+        K8S_IMAGE_REGISTRY  = 'harbor.local:8080'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                // SSH checkout is handled automatically by Jenkins when the
+                // pipeline is triggered from a GitLab webhook. The 'gitlab-ssh'
+                // credential must be added to Jenkins and the matching public key
+                // added as a deploy key on the GitLab repository.
+                checkout scm
+            }
+        }
+
+        stage('Install & Test') {
+            steps {
+                sh '''
+                    npm install
+                    npm test
+                '''
+            }
+        }
+
+        stage('Prepare Image Tag') {
+            steps {
+                script {
+                    def shortCommit = sh(
+                        script: 'git rev-parse --short HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    // Format: build-<BUILD_NUMBER>-<shortCommit>
+                    // This tag is written into deployment.yaml by the GitOps stage.
+                    env.IMAGE_TAG = "build-${env.BUILD_NUMBER}-${shortCommit}"
+                    echo "Image tag: ${env.IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                sh '''
+                    docker build \
+                      --build-arg APP_VERSION=${IMAGE_TAG} \
+                      -t ${HARBOR_PUSH_HOST}/secure-lab/secure-lab-app:${IMAGE_TAG} \
+                      .
+                '''
+            }
+        }
+
+        stage('Push Image to Harbor') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'harbor-robot',
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )
+                ]) {
+                    sh '''
+                        echo "${HARBOR_PASS}" | docker login "${HARBOR_PUSH_HOST}" \
+                          -u "${HARBOR_USER}" \
+                          --password-stdin
+
+                        docker push ${HARBOR_PUSH_HOST}/secure-lab/secure-lab-app:${IMAGE_TAG}
+                    '''
+                }
+            }
+        }
+
+        stage('Update GitOps Repo') {
+            // Clones secure-lab-gitops, updates the image tag in deployment.yaml,
+            // and pushes the commit so Argo CD can pick it up automatically.
+            steps {
+                withCredentials([
+                    string(credentialsId: 'gitops-repo-url', variable: 'GITOPS_REPO')
+                ]) {
+                    sshagent(credentials: ['gitlab-ssh']) {
+                        sh '''
+                            rm -rf gitops-repo
+                            git clone "${GITOPS_REPO}" gitops-repo
+
+                            cd gitops-repo
+
+                            # Replace only the image tag line — leave everything else intact.
+                            sed -i "s|image: .*secure-lab-app:.*|image: ${K8S_IMAGE_REGISTRY}/secure-lab/secure-lab-app:${IMAGE_TAG}|g" \
+                              apps/demo-app/deployment.yaml
+
+                            git config user.email "jenkins@ci.local"
+                            git config user.name  "Jenkins CI"
+
+                            git add apps/demo-app/deployment.yaml
+
+                            if git diff --cached --quiet; then
+                              echo "No GitOps image change detected — skipping commit."
+                            else
+                              git commit -m "chore: update secure-lab-app image to ${IMAGE_TAG}"
+                              git push origin HEAD:main
+                            fi
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout ${HARBOR_PUSH_HOST} || true'
+            deleteDir()
+        }
+        success {
+            echo "Pipeline succeeded. Image ${IMAGE_TAG} is live in Harbor. Argo CD will sync shortly."
+        }
+        failure {
+            echo "Pipeline FAILED at stage. Check logs above for details."
+        }
+    }
+}

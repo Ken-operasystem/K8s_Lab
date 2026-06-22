@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secure-lab-app
+  namespace: secure-lab
+  labels:
+    app: secure-lab-app
+    version: latest
+    app.kubernetes.io/part-of: secure-lab
+    app.kubernetes.io/managed-by: argocd
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: secure-lab-app
+  template:
+    metadata:
+      labels:
+        app: secure-lab-app
+        version: latest
+        # Labels for APISIX service discovery
+        apisix.apache.org/service-discovery: "true"
+    spec:
+      # --- Security Context ---
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      # --- Image Pull Secrets (Harbor registry) ---
+      imagePullSecrets:
+        - name: harbor-registry-secret
+      containers:
+        - name: secure-lab-app
+          # NOTE: Placeholder image — Jenkins CI/CD pipeline will update this tag
+          image: harbor.local:8080/secure-lab/secure-lab-app:build-8-074207a
+          ports:
+            - containerPort: 3000
+              protocol: TCP
+          # --- Environment: secrets from Infisical (or temp secret) ---
+          envFrom:
+            - secretRef:
+                name: app-secret
+          env:
+            - name: APP_ENV
+              value: "production"
+            - name: APP_VERSION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['version']
+          # --- Resource Requests & Limits ---
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          # --- Health Probes ---
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
