@@ -97,26 +97,45 @@ graph LR
 
 ## 🚀 Quick Start
 
+### First-time setup (run once)
+
 ```bash
-# 1. Clone this repository
-git clone https://YOUR_GROUP@gitlab.com/YOUR_GROUP/secure-gitops-lab.git
-cd secure-gitops-lab
+# 1. Clone this repository (replace YOUR_GROUP with your GitLab group)
+git clone git@gitlab.com:YOUR_GROUP/k8s.git
+cd k8s
 
-# 2. Create the k3d cluster
-k3d cluster create lab-cluster \
-  --port "9080:80@loadbalancer" \
-  --port "9443:443@loadbalancer" \
-  --agents 2
+# 2. Check prerequisites (Docker, k3d, kubectl, Helm, curl, jq)
+bash scripts/00-prerequisites.sh
 
-# 3. Verify the cluster is running
-kubectl cluster-info
-kubectl get nodes
-
-# 4. Follow the full lab guide
-# See docs/LAB-GUIDE.md for step-by-step instructions
+# 3. Run the full automated setup (all 8 phases)
+bash scripts/setup-all.sh
 ```
 
-> **📖 Note:** The Quick Start only creates the cluster. Follow the **[Lab Guide](docs/LAB-GUIDE.md)** for the complete setup of all components (Harbor, Jenkins, Argo CD, APISIX, Infisical, Keycloak).
+`setup-all.sh` will:
+- Create the k3d cluster (`secure-gitops`)
+- Install Harbor, Jenkins, Argo CD, APISIX, Infisical, Keycloak
+- Print all service URLs and credentials on completion
+
+> **📖 For a step-by-step walkthrough** of each phase, see **[docs/LAB-GUIDE.md](docs/LAB-GUIDE.md)**.
+
+---
+
+### Resuming the lab (after a reboot or `stop-lab.sh`)
+
+```bash
+# Restart all services, reconnect networks, re-open port-forwards
+bash scripts/start-lab.sh
+
+# Or: get a live summary of URLs, credentials, and health without starting anything
+bash scripts/info.sh
+```
+
+### Stopping the lab
+
+```bash
+# Stop all services — data is preserved, nothing is deleted
+bash scripts/stop-lab.sh
+```
 
 ---
 
@@ -141,7 +160,8 @@ k8s/
 │   ├── setup-all.sh                       # Run all setup scripts in order
 │   ├── start-lab.sh                       # Start all lab services
 │   ├── stop-lab.sh                        # Stop all lab services
-│   └── check-all.sh                       # Smoke-test all components
+│   ├── check-all.sh                       # Smoke-test all components
+│   └── info.sh                            # Live platform info: URLs, credentials, health
 ├── secure-lab-app/                        # Application source code (this repo)
 │   ├── src/
 │   │   └── index.js                       # Express.js JSON API (port 3000)
@@ -168,18 +188,140 @@ k8s/
 
 ---
 
-## 🌐 Service URLs
+## 🌐 Platform Access URLs
 
-Once everything is running, access the services at:
+All services run locally. Start the lab first with `bash scripts/start-lab.sh`.
 
-| Service       | URL                              | Default Credentials                          |
-| ------------- | -------------------------------- | -------------------------------------------- |
-| **Jenkins**   | `http://localhost:8081`          | Admin / (auto-generated, see lab guide)      |
-| **Harbor**    | `http://localhost:8082`          | `admin` / `Harbor12345`                      |
-| **Argo CD**   | `http://localhost:8083`          | `admin` / (auto-generated, see lab guide)    |
-| **Keycloak**  | `http://localhost:8084`          | `admin` / `admin`                            |
-| **APISIX**    | `http://localhost:9080`          | — (API Gateway, no login UI)                 |
-| **App**       | `http://localhost:9080/app`      | — (routed through APISIX)                    |
+| Service | URL | Notes |
+|---------|-----|-------|
+| **Jenkins** | `http://localhost:8081` | CI/CD pipelines |
+| **Harbor** | `http://localhost:8082` | Container registry |
+| **Argo CD** | `https://localhost:8083` | GitOps (via port-forward, self-signed cert) |
+| **Keycloak** | `http://localhost:8084` | Identity provider (via port-forward) |
+| **APISIX Gateway** | `http://localhost:9088` | Application traffic entry point |
+| **APISIX Admin API** | `http://localhost:9180` | Admin REST API (internal use) |
+
+> **💡 Tip:** Run `bash scripts/info.sh` at any time to see URLs, live health status, and retrieved credentials in one screen.
+
+---
+
+## 🔑 Credential Retrieval Guide
+
+### Harbor
+
+```bash
+# Static default set during setup
+Username : admin
+Password : Harbor12345
+```
+
+### Jenkins
+
+```bash
+# Auto-generated on first startup — retrieve with:
+docker exec jenkins-secure-lab \
+  cat /var/jenkins_home/secrets/initialAdminPassword
+```
+
+Paste this password into the Jenkins setup wizard at `http://localhost:8081`.
+After completing the wizard, this file is cleared and you use your chosen admin password.
+
+### Argo CD
+
+```bash
+# Stored in a Kubernetes secret — retrieve with:
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 -d && echo
+
+# Username: admin
+```
+
+> This secret exists only until you change the password in the UI. Once changed, the secret can be deleted.
+
+### Keycloak
+
+```bash
+# Static default set during setup (lab only — change for production)
+Username : admin
+Password : admin
+```
+
+### All at once
+
+```bash
+# scripts/info.sh retrieves and prints all of the above automatically:
+bash scripts/info.sh
+```
+
+---
+
+## ✔️ Verification Steps
+
+Run these after `start-lab.sh` completes to confirm everything is healthy.
+
+### 1 — Full health check
+
+```bash
+bash scripts/check-all.sh
+# Expected: all [PASS], exit code 0
+```
+
+### 2 — Kubernetes cluster
+
+```bash
+kubectl get nodes
+# Expected: all nodes in Ready state
+
+kubectl get pods -A | grep -v Running | grep -v Completed
+# Expected: no output (all pods Running or Completed)
+```
+
+### 3 — Argo CD application sync
+
+```bash
+kubectl get applications -n argocd
+# Expected: STATUS=Synced  HEALTH=Healthy
+```
+
+### 4 — Application endpoint via APISIX
+
+```bash
+# Health probe
+curl -s -H "Host: secure-lab.local" http://localhost:9088/healthz
+# Expected: {"status":"ok","uptime":...}
+
+# Root endpoint
+curl -s -H "Host: secure-lab.local" http://localhost:9088/
+# Expected: {"service":"secure-lab-app", "environment":"production", ...}
+```
+
+### 5 — Credential smoke tests
+
+```bash
+# Harbor API
+curl -sf -u admin:Harbor12345 http://localhost:8082/api/v2.0/health | jq .status
+# Expected: "healthy"
+
+# Jenkins login page reachable
+curl -sf -o /dev/null -w "%{http_code}" http://localhost:8081/login
+# Expected: 200
+```
+
+---
+
+## 🚨 Common Issues
+
+| Symptom | Likely Cause | Fix |
+|---------|-------------|-----|
+| `kubectl: connection refused` | k3d cluster not started | `bash scripts/start-lab.sh` |
+| Port 8081/8082 not reachable | Jenkins/Harbor container stopped | `bash scripts/start-lab.sh` |
+| Port 8083/8084 not reachable | Port-forward not running | `bash scripts/start-lab.sh` |
+| Argo CD shows `OutOfSync` | GitOps repo not committed | Push changes to the GitOps repo |
+| App returns 404 via APISIX | Route not created | Check `bash scripts/info.sh`, re-run `start-lab.sh` |
+| `docker: permission denied` | User not in `docker` group | `sudo usermod -aG docker $USER && newgrp docker` |
+| `harbor.local` DNS not resolving from k3d | Network not reconnected | `bash scripts/start-lab.sh` (reconnects networks) |
+
+> **Full troubleshooting guide:** [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 
 ---
 

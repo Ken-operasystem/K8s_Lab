@@ -425,6 +425,10 @@ main() {
   ensure_apisix_manual_route
   validate_app_access
   print_status
+
+  # Show platform info summary (URLs, credentials, health) after successful startup.
+  # info.sh is read-only — safe to call here; || true ensures it never aborts startup.
+  bash "${LAB_DIR}/scripts/info.sh" 2>/dev/null || true
 }
 
 main "$@"
